@@ -1,0 +1,991 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Delta Robot Simulator</title>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #0b1120;
+      color: #e5edf8;
+      font-synthesis: none;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; }
+    .app-shell {
+      display: grid;
+      grid-template-columns: minmax(290px, 360px) minmax(0, 1fr);
+      min-height: 100vh;
+    }
+    aside {
+      padding: 28px 24px;
+      background: #111a2b;
+      border-right: 1px solid #253149;
+      overflow-y: auto;
+    }
+    main { min-width: 0; min-height: 100vh; padding: 20px; }
+    h1 { margin: 0; font-size: 1.4rem; letter-spacing: -.03em; }
+    .subtitle { margin: 8px 0 25px; color: #9cacc4; font-size: .9rem; line-height: 1.5; }
+    h2 {
+      margin: 23px 0 12px;
+      color: #a9bad3;
+      font-size: .72rem;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+    .control { margin: 15px 0 18px; }
+    .control-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+    .control label { font-size: .9rem; font-weight: 600; }
+    .readout { color: #d7e6fb; font-variant-numeric: tabular-nums; font-size: .88rem; }
+    input[type="range"] { width: 100%; accent-color: #42c8d5; cursor: pointer; }
+    .limits { display: flex; justify-content: space-between; margin-top: 2px; color: #71829c; font-size: .72rem; }
+    button {
+      width: 100%; margin-top: 17px; padding: 11px 14px; border: 1px solid #344662;
+      border-radius: 9px; background: #1b2940; color: #e9f2ff; font: inherit;
+      font-weight: 650; cursor: pointer; transition: background .15s, border-color .15s;
+    }
+    button:hover { background: #263954; border-color: #42c8d5; }
+    .telemetry {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 9px;
+    }
+    .angle-card {
+      padding: 10px 8px; border: 1px solid #293852; border-radius: 8px;
+      background: #0e1727; text-align: center;
+    }
+    .angle-card span { display: block; color: #8ea1bc; font-size: .72rem; }
+    .angle-card strong { display: block; margin-top: 5px; font-size: .92rem; font-variant-numeric: tabular-nums; }
+    #status {
+      display: none; margin-top: 17px; padding: 11px 12px; border: 1px solid #9c3947;
+      border-radius: 8px; background: #351b29; color: #ffb7bd; font-size: .85rem; line-height: 1.45;
+    }
+    #status.visible { display: block; }
+    #status.ok { display: block; border-color: #23635f; background: #132d32; color: #a6e8df; }
+    #status.collision { display: block; border-color: #a96a21; background: #39291a; color: #ffd08a; }
+    .plot-card {
+      width: 100%; height: calc(100vh - 40px); min-height: 560px;
+      overflow: hidden; border: 1px solid #253149; border-radius: 14px;
+      background: #0e1727;
+    }
+    .visual-stage {
+      display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
+      gap: 14px; height: calc(100vh - 40px); min-height: 560px;
+    }
+    #plot { width: 100%; height: 100%; }
+    .camera-card {
+      display: flex; flex-direction: column; min-width: 0; min-height: 0;
+      padding: 14px; border: 1px solid #253149; border-radius: 14px;
+      background: #0e1727; overflow-y: auto;
+    }
+    .camera-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .camera-heading h2 { margin: 2px 0 5px; color: #e5edf8; font-size: .9rem; letter-spacing: 0; }
+    .camera-description { margin: 0 0 12px; color: #8ea1bc; font-size: .75rem; line-height: 1.4; }
+    .live-badge {
+      display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px;
+      border: 1px solid #23635f; border-radius: 999px; color: #a6e8df;
+      font-size: .65rem; font-weight: 700; letter-spacing: .08em;
+    }
+    .live-dot { width: 7px; height: 7px; border-radius: 50%; background: #53d6b5; animation: pulse 1.4s infinite; }
+    @keyframes pulse { 50% { opacity: .35; } }
+    .camera-frame {
+      position: relative; flex: 0 0 auto; width: 100%; aspect-ratio: 4 / 3; overflow: hidden;
+      border: 1px solid #293852; border-radius: 9px; background: #080f1c;
+    }
+    #camera-feed { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+    #camera-feed.dragging { cursor: grabbing; }
+    .camera-overlay {
+      position: absolute; top: 9px; left: 10px; padding: 5px 7px;
+      border-radius: 4px; background: rgba(8, 15, 28, .76);
+      color: #c9d6e8; font: 10px ui-monospace, SFMono-Regular, Consolas, monospace;
+      pointer-events: none;
+    }
+    .camera-card button { flex: 0 0 auto; margin-top: 12px; }
+    #capture-status { min-height: 1em; margin: 7px 2px 0; color: #8ea1bc; font-size: .72rem; }
+    .disk-list { display: grid; gap: 8px; margin-top: 10px; }
+    .disk-entry {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+      gap: 8px; padding: 9px; border: 1px solid #293852; border-radius: 8px;
+      background: #0e1727;
+    }
+    .disk-entry label { color: #d7e6fb; font-size: .82rem; font-weight: 600; }
+    .disk-mass-control { display: flex; align-items: center; gap: 6px; margin-top: 5px; }
+    .disk-mass-control input {
+      width: 90px; padding: 5px 7px; border: 1px solid #344662; border-radius: 6px;
+      background: #111a2b; color: #e5edf8; font: inherit; font-size: .8rem;
+    }
+    .disk-mass-control span { color: #8ea1bc; font-size: .75rem; }
+    .disk-remove {
+      width: auto; margin: 0; padding: 7px 9px; border-color: #70404b;
+      background: #351b29; color: #ffb7bd; font-size: .75rem;
+    }
+    .disk-remove:hover { background: #512634; border-color: #ff4d5e; }
+    #add-disk:disabled { cursor: not-allowed; opacity: .5; }
+    #video-publish-status {
+      min-height: 1em; margin: 7px 2px 0; color: #8ea1bc;
+      font-size: .72rem; line-height: 1.4;
+    }
+    #video-publish-status.running { color: #a6e8df; }
+    #video-publish-status.error { color: #ffb7bd; }
+    @media (max-width: 850px) {
+      .app-shell { grid-template-columns: 1fr; }
+      aside { border-right: 0; border-bottom: 1px solid #253149; }
+      main { min-height: 70vh; }
+      .visual-stage { grid-template-columns: 1fr; height: auto; min-height: 0; }
+      .plot-card { height: 70vh; min-height: 450px; }
+      .camera-card { min-height: 520px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside>
+      <h1>DELTA ROBOT</h1>
+      <em><p class="subtitle">Three-axis parallel kinematics simulator. Move the platform center, base height, or robot geometry.</p></em>
+
+      <h2>End-effector position</h2>
+      <div id="position-controls"></div>
+      <button id="reset-position" type="button">Reset Position</button>
+
+      <h2>Robot geometry</h2>
+      <div id="geometry-controls"></div>
+
+      <h2>Motor angles</h2>
+      <div class="telemetry" aria-live="polite">
+        <div class="angle-card"><span>Motor 1</span><strong id="angle-0">--</strong></div>
+        <div class="angle-card"><span>Motor 2</span><strong id="angle-1">--</strong></div>
+        <div class="angle-card"><span>Motor 3</span><strong id="angle-2">--</strong></div>
+      </div>
+      <div id="status" role="status" aria-live="polite"></div>
+    </aside>
+
+    <main>
+      <div class="visual-stage">
+        <div class="plot-card"><div id="plot" aria-label="Interactive 3D Delta robot visualization"></div></div>
+        <section class="camera-card" aria-label="Simulated downward-facing camera">
+          <div class="camera-heading">
+            <div>
+              <h2>Virtual camera</h2>
+              <p class="camera-description">Fixed above the floor, looking straight down. Drag disks here to reposition them.</p>
+            </div>
+            <span class="live-badge"><span class="live-dot"></span>LIVE</span>
+          </div>
+          <div class="camera-frame">
+            <canvas id="camera-feed" width="960" height="720" aria-label="Live simulated camera view"></canvas>
+            <span class="camera-overlay">SIMULATED FEED · TOP DOWN</span>
+          </div>
+          <h2>Solid disks <span id="disk-count">0 / 5</span></h2>
+          <button id="add-disk" type="button">Add disk</button>
+          <div id="disk-list" class="disk-list"></div>
+          <button id="capture-frame" type="button">Capture PNG frame</button>
+          <p id="capture-status" role="status" aria-live="polite">Frames are generated from the current robot pose.</p>
+          <button id="toggle-video-publishing" type="button">Start video stream</button>
+          <p id="video-publish-status" role="status" aria-live="polite">Stream stopped. Start publishing before connecting vision_node.py.</p>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const controlSpecs = [
+      { key: "X", label: "X", min: -250, max: 250, step: 1, initial: 0, unit: "mm", group: "position" },
+      { key: "Y", label: "Y", min: -250, max: 250, step: 1, initial: 0, unit: "mm", group: "position" },
+      { key: "Z", label: "Z", min: -500, max: -50, step: 1, initial: -250, unit: "mm", group: "position" },
+      { key: "R", label: "R · Base radius", min: 80, max: 250, step: 1, initial: 150, unit: "mm", group: "geometry" },
+      { key: "r", label: "r · Platform radius", min: 20, max: 120, step: 1, initial: 50, unit: "mm", group: "geometry" },
+      { key: "L", label: "L · Upper arm", min: 80, max: 300, step: 1, initial: 150, unit: "mm", group: "geometry" },
+      { key: "l", label: "l · Forearm", min: 150, max: 500, step: 1, initial: 300, unit: "mm", group: "geometry" },
+      { key: "H", label: "H · Base height above Z=0", min: 1, max: 1000, step: 1, initial: 500, unit: "mm", group: "geometry" },
+      { key: "A", label: "A · Floor square area", min: 0.5, max: 2, step: 0.1, initial: 1, unit: "m²", decimals: 1, group: "geometry" }
+    ];
+    const controls = {};
+    const disks = [];
+    let nextDiskId = 1;
+    let diskDrag = null;
+    let diskRenderTimer = null;
+    let lastValid = null;
+    let requestNumber = 0;
+    let latestBlockedArms = [];
+    let groundContactAlert = false;
+    let cameraState = { solution: null, alert: false };
+    let videoPublishing = false;
+    let videoPublishGeneration = 0;
+    let videoPublishError = "";
+
+    const cameraCanvas = document.getElementById("camera-feed");
+    const cameraContext = cameraCanvas.getContext("2d");
+    const cameraColors = {
+      upper: ["#4cc9d7", "#5fa8ff", "#9d8bff"],
+      lower: "#53d6b5",
+      alert: "#ff9f43"
+    };
+    const DISK_DIAMETER_MM = 45;
+    const DISK_HEIGHT_MM = 15;
+    const DISK_RADIUS_MM = DISK_DIAMETER_MM / 2;
+    const MAX_DISKS = 5;
+    const DEFAULT_DISK_MASS_G = 100;
+    const DISK_COLOR = "#e53935";
+
+    function buildControls() {
+      for (const spec of controlSpecs) {
+        const container = document.getElementById(
+          spec.group === "position" ? "position-controls" : "geometry-controls"
+        );
+        const wrapper = document.createElement("div");
+        wrapper.className = "control";
+        const inputId = `control-${spec.key}`;
+        wrapper.innerHTML = `
+          <div class="control-head">
+            <label for="${inputId}">${spec.label}</label>
+            <span class="readout" id="readout-${spec.key}"></span>
+          </div>
+          <input id="${inputId}" type="range" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${spec.initial}">
+          <div class="limits"><span>${spec.min}</span><span>${spec.max} ${spec.unit}</span></div>`;
+        container.appendChild(wrapper);
+        const input = wrapper.querySelector("input");
+        controls[spec.key] = input;
+        input.addEventListener("input", () => {
+          updateReadout(spec);
+          if (spec.key === "A") refreshDisks(true);
+          requestSolution();
+        });
+        updateReadout(spec);
+      }
+    }
+
+    function updateReadout(spec) {
+      const value = Number(controls[spec.key].value).toFixed(spec.decimals || 0);
+      document.getElementById(`readout-${spec.key}`).textContent = `${value} ${spec.unit}`;
+    }
+
+    function currentParameters() {
+      return Object.fromEntries(controlSpecs.map(spec => [spec.key, Number(controls[spec.key].value)]));
+    }
+
+    function floorHalfSideMm() {
+      return Math.sqrt(Number(controls.A.value)) * 500;
+    }
+
+    function clampDiskPosition(position) {
+      const maxCenter = Math.max(0, floorHalfSideMm() - DISK_RADIUS_MM);
+      position.x = Math.min(maxCenter, Math.max(-maxCenter, position.x));
+      position.y = Math.min(maxCenter, Math.max(-maxCenter, position.y));
+      position.z = 0;
+    }
+
+    function addDisk() {
+      if (disks.length >= MAX_DISKS) return;
+      const slots = [
+        [-140, -100], [0, -100], [140, -100],
+        [-70, 100], [70, 100]
+      ];
+      const [x, y] = slots[disks.length];
+      const disk = {
+        id: nextDiskId++,
+        position: { x, y, z: 0 },
+        mass_g: DEFAULT_DISK_MASS_G,
+        support: "floor"
+      };
+      clampDiskPosition(disk.position);
+      disks.push(disk);
+      renderDiskControls();
+      refreshDisks(true);
+    }
+
+    function removeDisk(diskId) {
+      const index = disks.findIndex(disk => disk.id === diskId);
+      if (index < 0) return;
+      disks.splice(index, 1);
+      if (diskDrag && diskDrag.diskId === diskId) diskDrag = null;
+      renderDiskControls();
+      refreshDisks(true);
+    }
+
+    function renderDiskControls() {
+      const list = document.getElementById("disk-list");
+      list.replaceChildren();
+      for (const disk of disks) {
+        const entry = document.createElement("div");
+        entry.className = "disk-entry";
+
+        const details = document.createElement("div");
+        const label = document.createElement("label");
+        label.htmlFor = `disk-mass-${disk.id}`;
+        label.textContent = `Disk ${disk.id} mass`;
+        const massControl = document.createElement("div");
+        massControl.className = "disk-mass-control";
+        const input = document.createElement("input");
+        input.id = `disk-mass-${disk.id}`;
+        input.type = "number";
+        input.min = "0.1";
+        input.step = "0.1";
+        input.value = disk.mass_g;
+        input.setAttribute("aria-label", `Disk ${disk.id} mass in grams`);
+        input.addEventListener("input", () => {
+          const mass = input.valueAsNumber;
+          if (Number.isFinite(mass) && mass > 0) {
+            disk.mass_g = mass;
+            refreshDisks(true);
+          }
+        });
+        input.addEventListener("change", () => {
+          if (!Number.isFinite(input.valueAsNumber) || input.valueAsNumber <= 0) {
+            input.value = disk.mass_g;
+          } else {
+            disk.mass_g = input.valueAsNumber;
+            refreshDisks(true);
+          }
+        });
+        const unit = document.createElement("span");
+        unit.textContent = "g";
+        massControl.append(input, unit);
+        details.append(label, massControl);
+
+        const removeButton = document.createElement("button");
+        removeButton.className = "disk-remove";
+        removeButton.type = "button";
+        removeButton.textContent = "Remove";
+        removeButton.setAttribute("aria-label", `Remove disk ${disk.id}`);
+        removeButton.addEventListener("click", () => removeDisk(disk.id));
+        entry.append(details, removeButton);
+        list.append(entry);
+      }
+
+      document.getElementById("disk-count").textContent = `${disks.length} / ${MAX_DISKS}`;
+      document.getElementById("add-disk").disabled = disks.length >= MAX_DISKS;
+    }
+
+    function diskMeshTrace(disk) {
+      const segments = 32;
+      const x = [];
+      const y = [];
+      const z = [];
+      for (let i = 0; i < segments; i++) {
+        const angle = 2 * Math.PI * i / segments;
+        const xPosition = disk.position.x + DISK_RADIUS_MM * Math.cos(angle);
+        const yPosition = disk.position.y + DISK_RADIUS_MM * Math.sin(angle);
+        x.push(xPosition, xPosition);
+        y.push(yPosition, yPosition);
+        z.push(disk.position.z, disk.position.z + DISK_HEIGHT_MM);
+      }
+      const bottomCenter = x.length;
+      x.push(disk.position.x); y.push(disk.position.y); z.push(disk.position.z);
+      const topCenter = x.length;
+      x.push(disk.position.x); y.push(disk.position.y); z.push(disk.position.z + DISK_HEIGHT_MM);
+      const i = [], j = [], k = [];
+      for (let segment = 0; segment < segments; segment++) {
+        const next = (segment + 1) % segments;
+        const bottom = segment * 2;
+        const top = bottom + 1;
+        const nextBottom = next * 2;
+        const nextTop = nextBottom + 1;
+        i.push(bottom, bottom, topCenter, bottomCenter);
+        j.push(nextBottom, nextTop, top, nextBottom);
+        k.push(nextTop, top, nextTop, bottom);
+      }
+      return {
+        type: "mesh3d", name: `Disk ${disk.id}`, showlegend: false, hoverinfo: "skip",
+        x, y, z, i, j, k, color: DISK_COLOR, flatshading: true,
+        lighting: { ambient: 0.7, diffuse: 0.5, specular: 0.1, roughness: 0.8 }
+      };
+    }
+
+    function diskOutlineTrace(disk) {
+      const points = [];
+      for (let i = 0; i <= 32; i++) {
+        const angle = 2 * Math.PI * (i % 32) / 32;
+        points.push([
+          disk.position.x + DISK_RADIUS_MM * Math.cos(angle),
+          disk.position.y + DISK_RADIUS_MM * Math.sin(angle),
+          disk.position.z + DISK_HEIGHT_MM + 0.2
+        ]);
+      }
+      return lineTrace(points, "#8f1717", 2, `Disk ${disk.id} rim`);
+    }
+
+    function diskMassLabelTrace(disk) {
+      return {
+        type: "scatter3d", mode: "text", name: `Disk ${disk.id} mass`,
+        showlegend: false, hoverinfo: "skip",
+        x: [disk.position.x], y: [disk.position.y],
+        z: [disk.position.z + DISK_HEIGHT_MM + 14],
+        text: [`${disk.mass_g} g`],
+        textfont: { color: "#111827", size: 12, family: "sans-serif" }
+      };
+    }
+
+    function refreshDisks(immediate = false) {
+      for (const disk of disks) clampDiskPosition(disk.position);
+      if (cameraState.solution) updateCamera(cameraState.solution, cameraState.alert);
+      if (!lastValid) return;
+      const render = () => {
+        diskRenderTimer = null;
+        renderRobot(lastValid, latestBlockedArms, groundContactAlert);
+      };
+      if (immediate) {
+        if (diskRenderTimer !== null) clearTimeout(diskRenderTimer);
+        render();
+      } else if (diskRenderTimer === null) {
+        diskRenderTimer = setTimeout(render, 40);
+      }
+    }
+
+    function lineTrace(points, color, width, name, extra = {}) {
+      return {
+        type: "scatter3d", mode: "lines", name, showlegend: false,
+        x: points.map(point => point[0]), y: points.map(point => point[1]), z: points.map(point => point[2]),
+        line: { color, width }, hoverinfo: "skip", ...extra
+      };
+    }
+
+    function markerTrace(points, color, size, name, text) {
+      return {
+        type: "scatter3d", mode: "markers+text", name, showlegend: false,
+        x: points.map(point => point[0]), y: points.map(point => point[1]), z: points.map(point => point[2]),
+        text, textposition: "top center", textfont: { color: "#dce8f8", size: 11 },
+        marker: { color, size, line: { color: "#0b1120", width: 1 } },
+        hovertemplate: "%{text}<br>(%{x:.1f}, %{y:.1f}, %{z:.1f}) mm<extra></extra>"
+      };
+    }
+
+    function updateCamera(solution, alert = false) {
+      cameraState = { solution, alert };
+      drawCameraFrame();
+    }
+
+    function setVideoPublishStatus(message, state = "") {
+      const status = document.getElementById("video-publish-status");
+      status.textContent = message;
+      status.className = state;
+    }
+
+    async function updateVideoPublishStatus() {
+      try {
+        const response = await fetch("/api/video/status", { cache: "no-store" });
+        if (!response.ok) throw new Error(`Server returned HTTP ${response.status}`);
+        const status = await response.json();
+        if (!status.publishing) {
+          setVideoPublishStatus(
+            videoPublishError || "Stream stopped. Start publishing before connecting vision_node.py.",
+            videoPublishError ? "error" : ""
+          );
+        } else if (videoPublishError) {
+          setVideoPublishStatus(videoPublishError, "error");
+        } else if (status.frames_received === 0) {
+          setVideoPublishStatus("Starting publisher; waiting for the first camera frame…", "running");
+        } else {
+          const clients = status.clients === 1 ? "1 OpenCV client" : `${status.clients} OpenCV clients`;
+          setVideoPublishStatus(
+            `Publishing to /video_feed · ${status.frames_received} frames sent · ${clients}`,
+            "running"
+          );
+        }
+      } catch (error) {
+        setVideoPublishStatus(`Video stream status unavailable: ${error.message}`, "error");
+      }
+    }
+
+    function canvasToJpeg() {
+      return new Promise((resolve, reject) => {
+        cameraCanvas.toBlob(blob => {
+          if (blob) resolve(blob);
+          else reject(new Error("Could not encode the camera frame"));
+        }, "image/jpeg", 0.85);
+      });
+    }
+
+    async function publishCameraFrames(generation) {
+      try {
+        while (videoPublishing && generation === videoPublishGeneration) {
+          const frame = await canvasToJpeg();
+          if (!videoPublishing || generation !== videoPublishGeneration) break;
+          const response = await fetch("/api/video/frame", {
+            method: "POST",
+            headers: { "Content-Type": "image/jpeg" },
+            body: frame
+          });
+          if (!response.ok) {
+            if (!videoPublishing || generation !== videoPublishGeneration) break;
+            const result = await response.json();
+            throw new Error(result.error || `Server returned HTTP ${response.status}`);
+          }
+          if (!videoPublishing || generation !== videoPublishGeneration) break;
+          videoPublishError = "";
+          await new Promise(resolve => setTimeout(resolve, 1000 / 30));
+        }
+      } catch (error) {
+        if (!videoPublishing || generation !== videoPublishGeneration) return;
+        videoPublishError = `Publishing failed: ${error.message}`;
+        videoPublishing = false;
+        videoPublishGeneration++;
+        document.getElementById("toggle-video-publishing").textContent = "Start video stream";
+        try {
+          const response = await fetch("/api/video/stop", { method: "POST" });
+          if (!response.ok) throw new Error(`Server returned HTTP ${response.status}`);
+        } catch (stopError) {
+          videoPublishError += `; could not stop server publishing: ${stopError.message}`;
+        }
+        setVideoPublishStatus(videoPublishError, "error");
+      } finally {
+        updateVideoPublishStatus();
+      }
+    }
+
+    async function toggleVideoPublishing() {
+      const button = document.getElementById("toggle-video-publishing");
+      button.disabled = true;
+      try {
+        if (videoPublishing) {
+          videoPublishing = false;
+          videoPublishGeneration++;
+          const response = await fetch("/api/video/stop", { method: "POST" });
+          if (!response.ok) throw new Error(`Server returned HTTP ${response.status}`);
+          videoPublishError = "";
+          button.textContent = "Start video stream";
+        } else {
+          const response = await fetch("/api/video/start", { method: "POST" });
+          if (!response.ok) throw new Error(`Server returned HTTP ${response.status}`);
+          videoPublishError = "";
+          videoPublishing = true;
+          videoPublishGeneration++;
+          button.textContent = "Stop video stream";
+          setVideoPublishStatus("Starting video publisher…", "running");
+          publishCameraFrames(videoPublishGeneration);
+        }
+        await updateVideoPublishStatus();
+      } catch (error) {
+        videoPublishError = `Could not change publishing state: ${error.message}`;
+        setVideoPublishStatus(videoPublishError, "error");
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    function drawCameraFrame() {
+      const { width, height } = cameraCanvas;
+      const ctx = cameraContext;
+      ctx.fillStyle = "#080f1c";
+      ctx.fillRect(0, 0, width, height);
+
+      const geometry = cameraState.solution && cameraState.solution.geometry;
+      if (!geometry) {
+        ctx.fillStyle = "#8ea1bc";
+        ctx.font = "22px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("Waiting for robot pose…", width / 2, height / 2);
+        return;
+      }
+
+      const cameraZ = geometry.motor_points[0][2];
+      const focalLength = width * 0.3;
+      const nearPlane = 12;
+      const project = point => {
+        const depth = cameraZ - point[2];
+        if (depth < nearPlane) return null;
+        const scale = focalLength / depth;
+        return {
+          x: width / 2 + point[0] * scale,
+          y: height / 2 - point[1] * scale,
+          depth
+        };
+      };
+      const drawSegment = (start, end, color, lineWidth) => {
+        let a = start;
+        let b = end;
+        let depthA = cameraZ - a[2];
+        let depthB = cameraZ - b[2];
+        if (depthA < nearPlane && depthB < nearPlane) return;
+        if (depthA < nearPlane || depthB < nearPlane) {
+          const t = (nearPlane - depthA) / (depthB - depthA);
+          const clipped = a.map((value, index) => value + t * (b[index] - value));
+          if (depthA < nearPlane) a = clipped;
+          else b = clipped;
+        }
+        const p1 = project(a);
+        const p2 = project(b);
+        if (!p1 || !p2) return;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = lineWidth;
+        ctx.lineCap = "round";
+        ctx.stroke();
+      };
+
+      ctx.fillStyle = "#777b83";
+      ctx.fillRect(0, 0, width, height);
+      for (let coordinate = -2000; coordinate <= 2000; coordinate += 200) {
+        drawSegment(
+          [coordinate, -2000, 0], [coordinate, 2000, 0],
+          "rgba(39, 48, 61, .45)", 1
+        );
+        drawSegment(
+          [-2000, coordinate, 0], [2000, coordinate, 0],
+          "rgba(39, 48, 61, .45)", 1
+        );
+      }
+
+      const squareHalfSide = Math.sqrt(Number(controls.A.value)) * 500;
+      const squareCorners = [
+        [-squareHalfSide, -squareHalfSide, 0],
+        [squareHalfSide, -squareHalfSide, 0],
+        [squareHalfSide, squareHalfSide, 0],
+        [-squareHalfSide, squareHalfSide, 0]
+      ].map(project);
+      if (squareCorners.every(Boolean)) {
+        ctx.beginPath();
+        ctx.moveTo(squareCorners[0].x, squareCorners[0].y);
+        for (let i = 1; i < squareCorners.length; i++) {
+          ctx.lineTo(squareCorners[i].x, squareCorners[i].y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = "#f4f5f6";
+        ctx.fill();
+        ctx.strokeStyle = "#111318";
+        ctx.lineWidth = 5;
+        ctx.stroke();
+      }
+
+      const contactColor = cameraState.alert ? cameraColors.alert : null;
+      for (let i = 0; i < 3; i++) {
+        drawSegment(
+          geometry.motor_points[i],
+          geometry.elbow_points[i],
+          contactColor || cameraColors.upper[i],
+          9
+        );
+        drawSegment(
+          geometry.elbow_points[i],
+          geometry.platform_points[i],
+          contactColor || cameraColors.lower,
+          7
+        );
+      }
+
+      ctx.beginPath();
+      let penDown = false;
+      for (const point of geometry.platform_ring) {
+        const projected = project(point);
+        if (!projected) { penDown = false; continue; }
+        if (!penDown) ctx.moveTo(projected.x, projected.y);
+        else ctx.lineTo(projected.x, projected.y);
+        penDown = true;
+      }
+      ctx.closePath();
+      ctx.strokeStyle = contactColor || "#6d84ff";
+      ctx.lineWidth = 5;
+      ctx.stroke();
+
+      for (const point of geometry.elbow_points) {
+        const projected = project(point);
+        if (!projected) continue;
+        ctx.beginPath();
+        ctx.arc(projected.x, projected.y, 8, 0, Math.PI * 2);
+        ctx.fillStyle = contactColor || "#ffbd69";
+        ctx.fill();
+      }
+      const target = project(geometry.target);
+      if (target) {
+        ctx.beginPath();
+        ctx.arc(target.x, target.y, 8, 0, Math.PI * 2);
+        ctx.fillStyle = contactColor || "#000000";
+        ctx.fill();
+      }
+
+      for (const disk of disks) {
+        const center = project([
+          disk.position.x,
+          disk.position.y,
+          disk.position.z + DISK_HEIGHT_MM
+        ]);
+        if (!center) continue;
+        const radius = Math.max(
+          8,
+          focalLength / (cameraZ - DISK_HEIGHT_MM) * DISK_RADIUS_MM
+        );
+        ctx.beginPath();
+        ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = DISK_COLOR;
+        ctx.fill();
+        ctx.strokeStyle = "#701313";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = "rgba(229, 237, 248, .78)";
+      ctx.font = "16px ui-monospace, SFMono-Regular, Consolas, monospace";
+      ctx.textAlign = "right";
+      ctx.fillText(`H ${cameraZ.toFixed(0)} mm`, width - 18, height - 20);
+      ctx.textAlign = "left";
+      ctx.fillStyle = cameraState.alert ? cameraColors.alert : "#53d6b5";
+      ctx.beginPath();
+      ctx.arc(20, height - 24, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillText(cameraState.alert ? "CONTACT" : "CAM-01", 34, height - 18);
+    }
+
+    function renderRobot(solution, blockedArms = [], groundContact = false) {
+      const g = solution.geometry;
+      const blockedArmSet = new Set(blockedArms);
+      const motorColors = ["#4cc9d7", "#5fa8ff", "#9d8bff"];
+      const robotColor = groundContact ? "#ff9f43" : null;
+      const cameraPoint = [0, 0, g.motor_points[0][2]];
+      const squareHalfSide = Math.sqrt(Number(controls.A.value)) * 500;
+      const squareCorners = [
+        [-squareHalfSide, -squareHalfSide, 0.1],
+        [squareHalfSide, -squareHalfSide, 0.1],
+        [squareHalfSide, squareHalfSide, 0.1],
+        [-squareHalfSide, squareHalfSide, 0.1]
+      ];
+      const traces = [
+        {
+          type: "mesh3d", name: "Floor Z=0", showlegend: false, hoverinfo: "skip",
+          x: [-1500, 1500, 1500, -1500], y: [-1500, -1500, 1500, 1500],
+          z: [0, 0, 0, 0], i: [0, 0], j: [1, 2], k: [2, 3],
+          color: "#777b83", opacity: 1, flatshading: true
+        },
+        {
+          type: "mesh3d", name: "Floor square base", showlegend: false, hoverinfo: "skip",
+          x: squareCorners.map(point => point[0]),
+          y: squareCorners.map(point => point[1]),
+          z: squareCorners.map(point => point[2]),
+          i: [0, 0], j: [1, 2], k: [2, 3],
+          color: "#f4f5f6", opacity: 1, flatshading: true
+        },
+        lineTrace([...squareCorners, squareCorners[0]], "#111318", 5, "Floor square border"),
+        lineTrace(g.base_ring, robotColor || "#8293ad", 5, "Fixed base"),
+        markerTrace(g.motor_points, robotColor || "#e7edf7", 5, "Motors", ["M1", "M2", "M3"])
+      ];
+      for (let i = 0; i < 3; i++) {
+        const armColor = robotColor || (blockedArmSet.has(i) ? "#ff4d5e" : motorColors[i]);
+        traces.push(lineTrace([g.motor_points[i], g.elbow_points[i]], armColor, 8, `Upper arm ${i + 1}`));
+      }
+      traces.push(markerTrace(g.elbow_points, robotColor || "#ffbd69", 7, "Elbows", ["E1", "E2", "E3"]));
+      for (let i = 0; i < 3; i++) {
+        const armColor = robotColor || (blockedArmSet.has(i) ? "#ff4d5e" : "#53d6b5");
+        traces.push(lineTrace([g.elbow_points[i], g.platform_points[i]], armColor, 5, `Forearm ${i + 1}`));
+      }
+      traces.push(lineTrace(g.platform_ring, robotColor || "#6d84ff", 5, "Moving platform"));
+      traces.push(markerTrace([g.target], robotColor || "#000000", 6, "End-effector", ["Target"]));
+      for (const disk of disks) {
+        traces.push(diskMeshTrace(disk), diskOutlineTrace(disk), diskMassLabelTrace(disk));
+      }
+      traces.push(lineTrace(
+        [cameraPoint, [0, 0, 0]],
+        "#ffe082",
+        3,
+        "Camera optical axis",
+        { line: { color: "#ffe082", width: 3, dash: "dash" } }
+      ));
+      traces.push(markerTrace([cameraPoint], "#ffe082", 8, "Camera", ["CAM-01"]));
+
+      const axis = {
+        range: [-1000, 1000], showbackground: true, backgroundcolor: "#101a2b",
+        gridcolor: "#29364c", zerolinecolor: "#475872", color: "#a9bad3",
+        title: { font: { size: 12 } }
+      };
+      Plotly.react("plot", traces, {
+        paper_bgcolor: "#0e1727", plot_bgcolor: "#0e1727",
+        margin: { l: 0, r: 0, t: 12, b: 0 },
+        showlegend: false,
+        scene: {
+          xaxis: { ...axis, title: "X (mm)" },
+          yaxis: { ...axis, title: "Y (mm)" },
+          zaxis: { ...axis, range: [-550, 1500], title: "Z (mm)" },
+          aspectmode: "cube",
+          camera: { eye: { x: 1.55, y: 1.55, z: 1.2 } }
+        },
+        uirevision: "delta-robot-camera",
+        hoverlabel: { bgcolor: "#17243a", font: { color: "#e5edf8" } },
+        font: { color: "#dce8f8" }
+      }, { responsive: true, displaylogo: false });
+    }
+
+    function setStatus(message, state) {
+      const status = document.getElementById("status");
+      status.textContent = message;
+      status.className = state === "ok" ? "visible ok"
+        : state === "collision" ? "visible collision" : "visible";
+    }
+
+    function showAngles(angles) {
+      angles.forEach((angle, index) => {
+        document.getElementById(`angle-${index}`).textContent =
+          angle == null ? "--" : `${Number(angle).toFixed(2)}°`;
+      });
+    }
+
+    async function requestSolution() {
+      const currentRequest = ++requestNumber;
+      try {
+        const response = await fetch("/api/ik", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(currentParameters())
+        });
+        const solution = await response.json();
+        if (currentRequest !== requestNumber) return;
+        if (solution.collision) {
+          groundContactAlert = true;
+          latestBlockedArms = solution.arm_indices || [];
+          if (lastValid) {
+            renderRobot(lastValid, [], true);
+            updateCamera(lastValid, true);
+          }
+          setStatus(`${solution.reason}. Robot held at the last valid pose.`, "collision");
+          return;
+        }
+        if (solution.valid) {
+          groundContactAlert = false;
+          lastValid = solution;
+          latestBlockedArms = [];
+          renderRobot(lastValid);
+          updateCamera(lastValid);
+          showAngles(solution.theta_deg);
+          setStatus("Workspace position is valid.", "ok");
+        } else {
+          groundContactAlert = false;
+          latestBlockedArms = Array.isArray(solution.arm_indices)
+            ? solution.arm_indices
+            : Number.isInteger(solution.arm_index) ? [solution.arm_index] : [];
+          if (lastValid) {
+            renderRobot(lastValid, latestBlockedArms);
+            updateCamera(lastValid);
+          }
+          setStatus(`${solution.reason}. Robot held at the last valid pose.`, false);
+        }
+      } catch (error) {
+        if (currentRequest !== requestNumber) return;
+        setStatus(`Unable to calculate inverse kinematics: ${error.message}`, false);
+        if (lastValid) {
+          renderRobot(lastValid, latestBlockedArms);
+          updateCamera(lastValid);
+        }
+      }
+    }
+
+    document.getElementById("capture-frame").addEventListener("click", () => {
+      cameraCanvas.toBlob(blob => {
+        if (!blob) {
+          document.getElementById("capture-status").textContent = "Could not capture the camera frame.";
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `delta-camera-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        document.getElementById("capture-status").textContent =
+          `Captured ${cameraCanvas.width} × ${cameraCanvas.height} PNG frame.`;
+      }, "image/png");
+    });
+    document.getElementById("toggle-video-publishing").addEventListener("click", toggleVideoPublishing);
+    document.getElementById("add-disk").addEventListener("click", addDisk);
+
+    function cameraPointerPosition(event) {
+      const rect = cameraCanvas.getBoundingClientRect();
+      return {
+        x: (event.clientX - rect.left) * cameraCanvas.width / rect.width,
+        y: (event.clientY - rect.top) * cameraCanvas.height / rect.height
+      };
+    }
+
+    function cameraWorldPosition(pixel) {
+      if (!cameraState.solution) return null;
+      const cameraZ = cameraState.solution.geometry.motor_points[0][2];
+      const depth = cameraZ - DISK_HEIGHT_MM;
+      if (depth <= 0) return null;
+      const focalLength = cameraCanvas.width * 0.3;
+      return {
+        x: (pixel.x - cameraCanvas.width / 2) * depth / focalLength,
+        y: -(pixel.y - cameraCanvas.height / 2) * depth / focalLength
+      };
+    }
+
+    function diskAtCameraPosition(pixel) {
+      if (!cameraState.solution) return null;
+      const cameraZ = cameraState.solution.geometry.motor_points[0][2];
+      const focalLength = cameraCanvas.width * 0.3;
+      const depth = cameraZ - DISK_HEIGHT_MM;
+      let nearest = null;
+      let nearestDistance = Infinity;
+      for (const disk of disks) {
+        const centerX = cameraCanvas.width / 2 + disk.position.x * focalLength / depth;
+        const centerY = cameraCanvas.height / 2 - disk.position.y * focalLength / depth;
+        const radius = Math.max(12, DISK_RADIUS_MM * focalLength / depth);
+        const distance = Math.hypot(pixel.x - centerX, pixel.y - centerY);
+        if (distance <= radius && distance < nearestDistance) {
+          nearest = disk;
+          nearestDistance = distance;
+        }
+      }
+      return nearest;
+    }
+
+    cameraCanvas.addEventListener("pointerdown", event => {
+      if (event.button !== 0 || !cameraState.solution) return;
+      const pixel = cameraPointerPosition(event);
+      const disk = diskAtCameraPosition(pixel);
+      const world = cameraWorldPosition(pixel);
+      if (!disk || !world) return;
+      diskDrag = {
+        diskId: disk.id,
+        offsetX: disk.position.x - world.x,
+        offsetY: disk.position.y - world.y
+      };
+      cameraCanvas.classList.add("dragging");
+      cameraCanvas.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    });
+
+    cameraCanvas.addEventListener("pointermove", event => {
+      const pixel = cameraPointerPosition(event);
+      if (!diskDrag) {
+        cameraCanvas.style.cursor = diskAtCameraPosition(pixel) ? "grab" : "default";
+        return;
+      }
+      const disk = disks.find(item => item.id === diskDrag.diskId);
+      const world = cameraWorldPosition(pixel);
+      if (!disk || !world) return;
+      disk.position.x = world.x + diskDrag.offsetX;
+      disk.position.y = world.y + diskDrag.offsetY;
+      clampDiskPosition(disk.position);
+      refreshDisks();
+    });
+
+    function endDiskDrag(event) {
+      if (!diskDrag) return;
+      diskDrag = null;
+      cameraCanvas.classList.remove("dragging");
+      if (cameraCanvas.hasPointerCapture(event.pointerId)) {
+        cameraCanvas.releasePointerCapture(event.pointerId);
+      }
+      cameraCanvas.style.cursor = "grab";
+    }
+
+    cameraCanvas.addEventListener("pointerup", endDiskDrag);
+    cameraCanvas.addEventListener("pointercancel", endDiskDrag);
+
+    window.addEventListener("beforeunload", () => {
+      if (videoPublishing) navigator.sendBeacon("/api/video/stop");
+    });
+
+    document.getElementById("reset-position").addEventListener("click", () => {
+      for (const [key, value] of Object.entries({ X: 0, Y: 0, Z: -250 })) {
+        controls[key].value = value;
+        const spec = controlSpecs.find(item => item.key === key);
+        updateReadout(spec);
+      }
+      requestSolution();
+    });
+
+    buildControls();
+    requestSolution();
+    updateVideoPublishStatus();
+    setInterval(updateVideoPublishStatus, 1000);
+  </script>
+</body>
+</html>
