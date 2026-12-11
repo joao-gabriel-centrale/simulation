@@ -1,4 +1,5 @@
 import math
+import threading
 import time
 import unittest
 from types import SimpleNamespace
@@ -14,6 +15,8 @@ from supervisor import Supervisor
 from simulation_state import SimulationState
 from trajectory_generator import select_nearest_disk
 from vision_node import (
+    LatestFrameReader,
+    LatestObservationPublisher,
     TrajectoryHistory,
     _detect_mediapipe_hand,
     _detect_synthetic_hand,
@@ -479,6 +482,65 @@ class SupervisorLightingTests(unittest.TestCase):
 
 
 class VisionTests(unittest.TestCase):
+    def test_frame_reader_keeps_the_latest_frame_instead_of_building_a_backlog(self):
+        class FakeCapture:
+            def __init__(self):
+                self.sequence = 0
+                self.released = False
+
+            def read(self):
+                time.sleep(0.001)
+                if self.released:
+                    return False, None
+                self.sequence += 1
+                return True, np.array([[self.sequence]], dtype=np.int32)
+
+            def release(self):
+                self.released = True
+
+        reader = LatestFrameReader(FakeCapture())
+        try:
+            first = reader.read_latest(0, timeout=1.0)
+            self.assertIsNotNone(first)
+            time.sleep(0.02)
+            latest = reader.read_latest(first[0], timeout=1.0)
+        finally:
+            reader.close()
+
+        self.assertIsNotNone(latest)
+        self.assertGreater(latest[0], first[0] + 1)
+        self.assertEqual(int(latest[1][0, 0]), latest[0])
+
+    def test_observation_publisher_coalesces_pending_observations(self):
+        sent = []
+        first_started = threading.Event()
+        release_first = threading.Event()
+
+        class FakeResponse:
+            def raise_for_status(self):
+                pass
+
+        def fake_post(url, json, timeout):
+            sent.append(json)
+            if len(sent) == 1:
+                first_started.set()
+                release_first.wait(timeout=1.0)
+            return FakeResponse()
+
+        fake_session = SimpleNamespace(post=fake_post, close=lambda: None)
+        with patch("vision_node.requests.Session", return_value=fake_session):
+            publisher = LatestObservationPublisher("http://localhost")
+            try:
+                publisher.publish({"sequence": 1})
+                self.assertTrue(first_started.wait(timeout=1.0))
+                publisher.publish({"sequence": 2})
+                publisher.publish({"sequence": 3})
+            finally:
+                release_first.set()
+                publisher.close()
+
+        self.assertEqual(sent, [{"sequence": 1}, {"sequence": 3}])
+
     def test_video_trajectory_separates_completed_and_future_segments(self):
         frame = np.zeros((720, 960, 3), dtype=np.uint8)
         history = TrajectoryHistory()

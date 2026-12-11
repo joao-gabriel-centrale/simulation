@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import math
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,22 @@ def _world_from_pixel(
     return (
         (pixel_x - width / 2) * depth / focal,
         -(pixel_y - height / 2) * depth / focal,
+    )
+
+
+def _world_to_pixel(
+    world_x: float,
+    world_y: float,
+    width: int,
+    height: int,
+    camera_z: float,
+    object_z: float,
+) -> tuple[float, float]:
+    focal = width * 0.3
+    depth = camera_z - object_z
+    return (
+        width / 2 + world_x * focal / depth,
+        height / 2 - world_y * focal / depth,
     )
 
 
@@ -130,22 +147,6 @@ def _detect_disks(
         cv2.drawContours(frame, [contour], -1, (0, 255, 255), 2)
 
     return detections, matches
-
-
-def _world_to_pixel(
-    world_x: float,
-    world_y: float,
-    width: int,
-    height: int,
-    camera_z: float,
-    object_z: float,
-) -> tuple[float, float]:
-    focal = width * 0.3
-    depth = camera_z - object_z
-    return (
-        width / 2 + world_x * focal / depth,
-        height / 2 - world_y * focal / depth,
-    )
 
 
 def _detect_synthetic_hand(
@@ -322,6 +323,115 @@ def _draw_trajectory(
         cv2.line(frame, path[index], path[index + 1], (0, 255, 255), 2, cv2.LINE_AA)
 
 
+class FrameGrabber(threading.Thread):
+    """Lit le flux MJPEG en continu et ne conserve que l'image la plus récente."""
+
+    def __init__(self, capture: cv2.VideoCapture, stop_event: threading.Event) -> None:
+        super().__init__(name="frame-grabber", daemon=True)
+        self._capture = capture
+        self._stop_event = stop_event
+        self._lock = threading.Lock()
+        self._new_frame_event = threading.Event()
+        self._latest_frame: np.ndarray | None = None
+        self.stream_ended = False
+
+    def run(self) -> None:
+        while not self._stop_event.is_set():
+            success, frame = self._capture.read()
+            if not success:
+                LOGGER.warning("Lecture du flux interrompue")
+                self.stream_ended = True
+                self._new_frame_event.set()
+                break
+            with self._lock:
+                self._latest_frame = frame
+            self._new_frame_event.set()
+
+    def get_latest_frame(self, timeout: float = 0.5) -> np.ndarray | None:
+        if not self._new_frame_event.wait(timeout=timeout):
+            return None
+        self._new_frame_event.clear()
+        with self._lock:
+            return self._latest_frame
+
+
+class StatePoller(threading.Thread):
+    """Récupère périodiquement l'état du simulateur sans bloquer la vision."""
+
+    def __init__(
+        self,
+        api_url: str,
+        stop_event: threading.Event,
+        interval: float = 0.1,
+    ) -> None:
+        super().__init__(name="state-poller", daemon=True)
+        self._endpoint = f"{api_url}/api/simulation/state"
+        self._stop_event = stop_event
+        self._interval = interval
+        self._lock = threading.Lock()
+        self._ready_event = threading.Event()
+        self._state: dict[str, Any] | None = None
+
+    def run(self) -> None:
+        with requests.Session() as session:
+            while not self._stop_event.is_set():
+                try:
+                    response = session.get(self._endpoint, timeout=2)
+                    response.raise_for_status()
+                    data = response.json()
+                    with self._lock:
+                        self._state = data
+                    self._ready_event.set()
+                except requests.RequestException as exc:
+                    LOGGER.warning("Erreur lors de la récupération de l'état: %s", exc)
+                self._stop_event.wait(self._interval)
+
+    def wait_for_initial_state(self, timeout: float = 5.0) -> dict[str, Any]:
+        if not self._ready_event.wait(timeout=timeout):
+            raise RuntimeError("Impossible de récupérer l'état initial du simulateur.")
+        with self._lock:
+            assert self._state is not None
+            return self._state
+
+    def get_state(self) -> dict[str, Any] | None:
+        with self._lock:
+            return self._state
+
+
+class ObservationPublisher(threading.Thread):
+    """Envoie les dernières détections à l'API sans ralentir le traitement vidéo."""
+
+    def __init__(self, api_url: str, stop_event: threading.Event) -> None:
+        super().__init__(name="observation-publisher", daemon=True)
+        self._endpoint = f"{api_url}/api/vision/observations"
+        self._stop_event = stop_event
+        self._lock = threading.Lock()
+        self._has_payload = threading.Event()
+        self._pending_payload: dict[str, Any] | None = None
+
+    def publish(self, payload: dict[str, Any]) -> None:
+        with self._lock:
+            self._pending_payload = payload
+        self._has_payload.set()
+
+    def run(self) -> None:
+        with requests.Session() as session:
+            while not self._stop_event.is_set():
+                if not self._has_payload.wait(timeout=0.2):
+                    continue
+                self._has_payload.clear()
+                with self._lock:
+                    payload = self._pending_payload
+                    self._pending_payload = None
+                if payload is None:
+                    continue
+                try:
+                    response = session.post(self._endpoint, json=payload, timeout=2)
+                    response.raise_for_status()
+                except requests.RequestException as exc:
+                    LOGGER.warning("Erreur lors de l'envoi des observations: %s", exc)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Vision du robot Delta simulé.")
     parser.add_argument("--url", default="http://127.0.0.1:5000/video_feed")
@@ -346,9 +456,14 @@ def main() -> None:
         )
 
     api_url = args.api_url.rstrip("/")
-    last_state_fetch = 0.0
-    state: dict[str, Any] | None = None
+    stop_event = threading.Event()
+    grabber = FrameGrabber(capture, stop_event)
+    state_poller = StatePoller(api_url, stop_event, interval=0.1)
+    publisher = ObservationPublisher(api_url, stop_event)
+
     trajectory_history = TrajectoryHistory()
+    last_timestamp_ms = 0
+
     try:
         hand_landmarker = mp.tasks.vision.HandLandmarker.create_from_options(
             mp.tasks.vision.HandLandmarkerOptions(
@@ -360,19 +475,27 @@ def main() -> None:
                 min_tracking_confidence=0.5,
             )
         )
-        try:
-            while True:
-                success, frame = capture.read()
-                if not success:
-                    LOGGER.warning("Lecture du flux interrompue")
-                    break
+        grabber.start()
+        state_poller.start()
+        publisher.start()
 
-                now = time.monotonic()
-                if state is None or now - last_state_fetch >= 0.1:
-                    response = requests.get(f"{api_url}/api/simulation/state", timeout=2)
-                    response.raise_for_status()
-                    state = response.json()
-                    last_state_fetch = now
+        state = state_poller.wait_for_initial_state()
+
+        try:
+            while not stop_event.is_set():
+                frame = grabber.get_latest_frame(timeout=0.5)
+                if frame is None:
+                    if grabber.stream_ended:
+                        break
+                    continue
+
+                latest_state = state_poller.get_state()
+                if latest_state is not None:
+                    state = latest_state
+
+                now_ms = int(time.monotonic() * 1000)
+                timestamp_ms = max(last_timestamp_ms + 1, now_ms)
+                last_timestamp_ms = timestamp_ms
 
                 disks, disk_markers = _detect_disks(frame, state)
                 camera_z = float(state["geometry"]["H"])
@@ -383,7 +506,7 @@ def main() -> None:
                     hand_landmarker,
                     camera_z,
                     hand_width_mm,
-                    int(now * 1000),
+                    timestamp_ms,
                 )
                 if hand is None:
                     hand = _detect_synthetic_hand(frame, camera_z)
@@ -411,20 +534,21 @@ def main() -> None:
                         1,
                         cv2.LINE_AA,
                     )
-                response = requests.post(
-                    f"{api_url}/api/vision/observations",
-                    json={"disks": disks, "hand": hand},
-                    timeout=2,
-                )
-                response.raise_for_status()
+
+                publisher.publish({"disks": disks, "hand": hand})
 
                 if not args.no_window:
                     cv2.imshow("Delta robot vision", frame)
                     if cv2.waitKey(1) & 0xFF == ord("q"):
                         break
         finally:
+            stop_event.set()
             hand_landmarker.close()
     finally:
+        stop_event.set()
+        grabber.join(timeout=1.0)
+        state_poller.join(timeout=1.0)
+        publisher.join(timeout=1.0)
         capture.release()
         if not args.no_window:
             cv2.destroyAllWindows()
