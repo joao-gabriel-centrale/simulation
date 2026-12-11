@@ -13,6 +13,29 @@ THETA_MIN_DEG = -35.0
 THETA_MAX_DEG = 85.0
 
 
+def validate_robot_geometry(R: float, r: float, L: float, l: float, H: float) -> None:
+    """Valide les dimensions usuelles et les rapports d'un robot Delta."""
+    ranges = {
+        "R": (100.0, 200.0),
+        "r": (30.0, 80.0),
+        "L": (150.0, 300.0),
+        "l": (300.0, 600.0),
+        "H": (300.0, 600.0),
+    }
+    values = {"R": R, "r": r, "L": L, "l": l, "H": H}
+    for name, value in values.items():
+        if not ranges[name][0] <= value <= ranges[name][1]:
+            minimum, maximum = ranges[name]
+            raise ValueError(f"{name} must be between {minimum:.0f} and {maximum:.0f} mm")
+
+    if not 0.2 * R <= r <= 0.5 * R:
+        raise ValueError("The platform radius r must be between 0.2R and 0.5R")
+    if not 1.8 * L <= l <= 2.2 * L:
+        raise ValueError("The forearm length l must be between 1.8L and 2.2L")
+    if not L <= H <= 2.0 * l:
+        raise ValueError("The base height H must be between L and 2l")
+
+
 def _point(values: np.ndarray) -> list[float]:
     return [float(value) for value in values]
 
@@ -47,11 +70,7 @@ def inverse_kinematics(
             raise ValueError(f"{name} must be a number")
         if not math.isfinite(value):
             raise ValueError(f"{name} must be finite")
-    for name in ("R", "r", "L", "l"):
-        if values[name] <= 0:
-            raise ValueError(f"{name} must be greater than zero")
-    if not 0 < base_height <= 1000:
-        raise ValueError("H must be greater than zero and at most 1000 mm")
+    validate_robot_geometry(R, r, L, l, base_height)
 
     phis = np.deg2rad(MOTOR_ANGLES_DEG)
     angles: list[float | None] = []

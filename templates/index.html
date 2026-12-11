@@ -67,7 +67,7 @@
     .plot-card {
       width: 100%; height: calc(100vh - 40px); min-height: 560px;
       overflow: hidden; border: 1px solid #253149; border-radius: 14px;
-      background: #0e1727;
+      background: #0e1727; transition: background-color .2s ease;
     }
     .visual-stage {
       display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
@@ -122,6 +122,21 @@
     }
     .disk-remove:hover { background: #512634; border-color: #ff4d5e; }
     #add-disk:disabled { cursor: not-allowed; opacity: .5; }
+    .operation-controls { display: grid; gap: 8px; }
+    .operation-controls input {
+      width: 100%; padding: 9px; border: 1px solid #344662; border-radius: 7px;
+      background: #0e1727; color: #e5edf8; font: inherit;
+    }
+    .operation-controls button { margin-top: 0; }
+    #emergency-stop { border-color: #a93648; background: #471e2c; color: #ffd3d7; }
+    #emergency-stop:hover { background: #632534; border-color: #ff4d5e; }
+    #operation-state { margin: 8px 0 0; color: #8ea1bc; font-size: .75rem; line-height: 1.4; }
+    .visually-hidden {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+    }
+    .hand-controls { display: grid; gap: 6px; margin-top: 4px; }
+    .hand-controls label { color: #a9bad3; font-size: .75rem; }
     #video-publish-status {
       min-height: 1em; margin: 7px 2px 0; color: #8ea1bc;
       font-size: .72rem; line-height: 1.4;
@@ -158,6 +173,16 @@
         <div class="angle-card"><span>Motor 3</span><strong id="angle-2">--</strong></div>
       </div>
       <div id="status" role="status" aria-live="polite"></div>
+      <h2>Autonomous operation</h2>
+      <div class="operation-controls">
+        <label for="target-mass">Target mass (g)</label>
+        <input id="target-mass" type="number" min="0.1" step="0.1" value="100">
+        <button id="confirm-target" type="button">Confirm target mass</button>
+        <button id="emergency-stop" type="button">EMERGENCY STOP</button>
+        <button id="reset-emergency" type="button">Reset after emergency stop</button>
+      </div>
+      <p id="operation-state" role="status" aria-live="polite">Confirm the target mass to start the supervisor.</p>
+      <p id="lighting-status" class="visually-hidden" role="status" aria-live="polite">Scene lighting off.</p>
     </aside>
 
     <main>
@@ -178,6 +203,17 @@
           <h2>Solid disks <span id="disk-count">0 / 5</span></h2>
           <button id="add-disk" type="button">Add disk</button>
           <div id="disk-list" class="disk-list"></div>
+          <h2>Virtual hand</h2>
+          <p class="camera-description">Place a hand in the scene for the robot to deliver a matching disk.</p>
+          <div class="hand-controls">
+            <label><input id="hand-available" type="checkbox"> Hand available</label>
+            <label for="hand-x">X · <span id="hand-x-value">100</span> mm</label>
+            <input id="hand-x" type="range" min="-225" max="225" value="100">
+            <label for="hand-y">Y · <span id="hand-y-value">100</span> mm</label>
+            <input id="hand-y" type="range" min="-225" max="225" value="100">
+            <label for="hand-z">Height · <span id="hand-z-value">35</span> mm</label>
+            <input id="hand-z" type="range" min="5" max="120" value="35">
+          </div>
           <button id="capture-frame" type="button">Capture PNG frame</button>
           <p id="capture-status" role="status" aria-live="polite">Frames are generated from the current robot pose.</p>
           <button id="toggle-video-publishing" type="button">Start video stream</button>
@@ -191,17 +227,20 @@
     const controlSpecs = [
       { key: "X", label: "X", min: -250, max: 250, step: 1, initial: 0, unit: "mm", group: "position" },
       { key: "Y", label: "Y", min: -250, max: 250, step: 1, initial: 0, unit: "mm", group: "position" },
-      { key: "Z", label: "Z", min: -500, max: -50, step: 1, initial: -250, unit: "mm", group: "position" },
-      { key: "R", label: "R · Base radius", min: 80, max: 250, step: 1, initial: 150, unit: "mm", group: "geometry" },
-      { key: "r", label: "r · Platform radius", min: 20, max: 120, step: 1, initial: 50, unit: "mm", group: "geometry" },
-      { key: "L", label: "L · Upper arm", min: 80, max: 300, step: 1, initial: 150, unit: "mm", group: "geometry" },
-      { key: "l", label: "l · Forearm", min: 150, max: 500, step: 1, initial: 300, unit: "mm", group: "geometry" },
-      { key: "H", label: "H · Base height above Z=0", min: 1, max: 1000, step: 1, initial: 500, unit: "mm", group: "geometry" },
+      { key: "Z", label: "Z · Height below upper base", min: -500, max: -50, step: 1, initial: -300, unit: "mm", group: "position" },
+      { key: "R", label: "R · Upper base radius", min: 100, max: 200, step: 1, initial: 150, unit: "mm", group: "geometry" },
+      { key: "r", label: "r · Lower platform radius", min: 30, max: 80, step: 1, initial: 50, unit: "mm", group: "geometry" },
+      { key: "L", label: "L · Upper arm length", min: 150, max: 300, step: 1, initial: 200, unit: "mm", group: "geometry" },
+      { key: "l", label: "l · Lower arm length", min: 300, max: 600, step: 1, initial: 400, unit: "mm", group: "geometry" },
+      { key: "H", label: "H · Upper base above floor", min: 300, max: 600, step: 1, initial: 400, unit: "mm", group: "geometry" },
       { key: "A", label: "A · Floor square area", min: 0.5, max: 2, step: 0.1, initial: 1, unit: "m²", decimals: 1, group: "geometry" }
     ];
     const controls = {};
-    const disks = [];
-    let nextDiskId = 1;
+    const disks = loadSavedDisks();
+    let nextDiskId = disks.reduce((next, disk) => {
+      const number = Number(disk.id.replace("disk-", ""));
+      return Number.isInteger(number) ? Math.max(next, number + 1) : next;
+    }, 1);
     let diskDrag = null;
     let diskRenderTimer = null;
     let lastValid = null;
@@ -212,6 +251,67 @@
     let videoPublishing = false;
     let videoPublishGeneration = 0;
     let videoPublishError = "";
+    let simulationState = null;
+    let diskSyncTimer = null;
+    let diskSyncPending = false;
+    let diskSyncRevision = 0;
+    let diskSyncChain = Promise.resolve();
+    let geometrySyncChain = Promise.resolve();
+    let geometrySyncPending = false;
+    let automationLocked = false;
+    let handPose = { x: 100, y: 100, z: 35, available: false };
+    let remotePoseSignature = "";
+    let activeSignalLight = "off";
+    let redBlinkOn = false;
+    let redBlinkTimer = null;
+    const sceneBackgrounds = {
+      off: { paper: "#0e1727", scene: "#101a2b" },
+      red: { paper: "#421b24", scene: "#50202b" },
+      red_blink: { paper: "#421b24", scene: "#50202b" },
+      yellow: { paper: "#403714", scene: "#514519" },
+      green: { paper: "#12382d", scene: "#174b37" }
+    };
+
+    function activeSceneBackgrounds() {
+      if (activeSignalLight === "red_blink" && !redBlinkOn) return sceneBackgrounds.off;
+      return sceneBackgrounds[activeSignalLight] || sceneBackgrounds.off;
+    }
+
+    function applySceneBackground() {
+      const colors = activeSceneBackgrounds();
+      document.querySelector(".plot-card").style.backgroundColor = colors.paper;
+      const plot = document.getElementById("plot");
+      if (!plot._fullLayout) return;
+      Plotly.relayout(plot, {
+        paper_bgcolor: colors.paper,
+        plot_bgcolor: colors.paper,
+        "scene.bgcolor": colors.scene,
+        "scene.xaxis.backgroundcolor": colors.scene,
+        "scene.yaxis.backgroundcolor": colors.scene,
+        "scene.zaxis.backgroundcolor": colors.scene
+      });
+    }
+
+    function setSceneLight(light) {
+      if (activeSignalLight === light) return;
+      activeSignalLight = light;
+      if (light === "red_blink") {
+        redBlinkOn = true;
+        if (redBlinkTimer === null) {
+          // Une seconde allumée puis une seconde éteinte donne 0,5 Hz.
+          redBlinkTimer = setInterval(() => {
+            redBlinkOn = !redBlinkOn;
+            applySceneBackground();
+          }, 1000);
+        }
+      } else {
+        if (redBlinkTimer !== null) clearInterval(redBlinkTimer);
+        redBlinkTimer = null;
+        redBlinkOn = false;
+      }
+      applySceneBackground();
+      if (lastValid) renderRobot(lastValid, latestBlockedArms, groundContactAlert);
+    }
 
     const cameraCanvas = document.getElementById("camera-feed");
     const cameraContext = cameraCanvas.getContext("2d");
@@ -223,9 +323,25 @@
     const DISK_DIAMETER_MM = 45;
     const DISK_HEIGHT_MM = 15;
     const DISK_RADIUS_MM = DISK_DIAMETER_MM / 2;
+    const MAX_DISK_CENTER_REACH_MM = 250 - DISK_RADIUS_MM;
     const MAX_DISKS = 5;
     const DEFAULT_DISK_MASS_G = 100;
     const DISK_COLOR = "#e53935";
+
+    function loadSavedDisks() {
+      try {
+        const saved = JSON.parse(localStorage.getItem("delta-disks") || "[]");
+        if (!Array.isArray(saved)) return [];
+        return saved.slice(0, 5).filter(disk =>
+          disk && typeof disk.id === "string" && disk.position &&
+          Number.isFinite(disk.position.x) && Number.isFinite(disk.position.y) &&
+          Number.isFinite(disk.mass_g) && disk.mass_g > 0
+        ).map(disk => ({ ...disk, position: { ...disk.position, z: 0 }, support: "floor" }));
+      } catch (error) {
+        console.error("Could not restore saved disks:", error);
+        return [];
+      }
+    }
 
     function buildControls() {
       for (const spec of controlSpecs) {
@@ -246,6 +362,7 @@
         const input = wrapper.querySelector("input");
         controls[spec.key] = input;
         input.addEventListener("input", () => {
+          if (spec.group === "geometry") syncGeometryConstraints(spec.key);
           updateReadout(spec);
           if (spec.key === "A") refreshDisks(true);
           requestSolution();
@@ -259,6 +376,41 @@
       document.getElementById(`readout-${spec.key}`).textContent = `${value} ${spec.unit}`;
     }
 
+    function setSliderRange(key, min, max) {
+      const input = controls[key];
+      input.min = min;
+      input.max = max;
+      const limits = input.parentElement.querySelector(".limits");
+      limits.children[0].textContent = min;
+      limits.children[1].textContent = `${max} mm`;
+      const value = Number(input.value);
+      if (value < min || value > max) {
+        input.value = Math.min(max, Math.max(min, value));
+        updateReadout(controlSpecs.find(spec => spec.key === key));
+      }
+    }
+
+    function syncGeometryConstraints(changedKey) {
+      const R = Number(controls.R.value);
+      const r = Number(controls.r.value);
+      const L = Number(controls.L.value);
+      const l = Number(controls.l.value);
+      if (changedKey === "R" || changedKey === "r") {
+        if (changedKey === "R") {
+          setSliderRange("r", Math.ceil(Math.max(30, 0.2 * R)), Math.floor(Math.min(80, 0.5 * R)));
+        } else {
+          setSliderRange("R", Math.ceil(Math.max(100, 2 * r)), Math.floor(Math.min(200, 5 * r)));
+        }
+      }
+      if (changedKey === "L" || changedKey === "l") {
+        if (changedKey === "L") {
+          setSliderRange("l", Math.ceil(Math.max(300, 1.8 * L)), Math.floor(Math.min(600, 2.2 * L)));
+        } else {
+          setSliderRange("L", Math.ceil(Math.max(150, l / 2.2)), Math.floor(Math.min(300, l / 1.8)));
+        }
+      }
+    }
+
     function currentParameters() {
       return Object.fromEntries(controlSpecs.map(spec => [spec.key, Number(controls[spec.key].value)]));
     }
@@ -269,9 +421,9 @@
 
     function clampDiskPosition(position) {
       const maxCenter = Math.max(0, floorHalfSideMm() - DISK_RADIUS_MM);
-      position.x = Math.min(maxCenter, Math.max(-maxCenter, position.x));
-      position.y = Math.min(maxCenter, Math.max(-maxCenter, position.y));
-      position.z = 0;
+      position.x = Math.max(-maxCenter, Math.min(maxCenter, position.x));
+      position.y = Math.max(-maxCenter, Math.min(maxCenter, position.y));
+      if (position.z === undefined) position.z = 0;
     }
 
     function addDisk() {
@@ -282,13 +434,14 @@
       ];
       const [x, y] = slots[disks.length];
       const disk = {
-        id: nextDiskId++,
+        id: `disk-${nextDiskId++}`,
         position: { x, y, z: 0 },
         mass_g: DEFAULT_DISK_MASS_G,
         support: "floor"
       };
       clampDiskPosition(disk.position);
       disks.push(disk);
+      saveDisks();
       renderDiskControls();
       refreshDisks(true);
     }
@@ -299,7 +452,48 @@
       disks.splice(index, 1);
       if (diskDrag && diskDrag.diskId === diskId) diskDrag = null;
       renderDiskControls();
+      saveDisks();
       refreshDisks(true);
+    }
+
+    function saveDisks() {
+      localStorage.setItem("delta-disks", JSON.stringify(disks));
+      diskSyncPending = true;
+      diskSyncRevision++;
+      if (diskSyncTimer !== null) clearTimeout(diskSyncTimer);
+      diskSyncTimer = setTimeout(syncDisksToServer, 120);
+    }
+
+    async function syncDisksToServer() {
+      diskSyncTimer = null;
+      const revision = diskSyncRevision;
+      const payload = {
+        disks: disks.map(disk => ({
+          id: disk.id,
+          position: { ...disk.position },
+          mass_g: disk.mass_g,
+          support: disk.support || "floor"
+        }))
+      };
+      const operation = diskSyncChain.catch(() => {}).then(async () => {
+        const response = await fetch("/api/simulation/disks", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        if (!response.ok) {
+          const result = await response.json();
+          throw new Error(result.error || `HTTP ${response.status}`);
+        }
+      });
+      diskSyncChain = operation;
+      try {
+        await operation;
+        if (revision === diskSyncRevision) diskSyncPending = false;
+        else if (diskSyncTimer === null) diskSyncTimer = setTimeout(syncDisksToServer, 0);
+      } catch (error) {
+        setStatus(`Could not synchronize disks with the simulation: ${error.message}`, false);
+      }
     }
 
     function renderDiskControls() {
@@ -326,6 +520,7 @@
           const mass = input.valueAsNumber;
           if (Number.isFinite(mass) && mass > 0) {
             disk.mass_g = mass;
+            saveDisks();
             refreshDisks(true);
           }
         });
@@ -334,6 +529,7 @@
             input.value = disk.mass_g;
           } else {
             disk.mass_g = input.valueAsNumber;
+            saveDisks();
             refreshDisks(true);
           }
         });
@@ -353,7 +549,10 @@
       }
 
       document.getElementById("disk-count").textContent = `${disks.length} / ${MAX_DISKS}`;
-      document.getElementById("add-disk").disabled = disks.length >= MAX_DISKS;
+      document.getElementById("add-disk").disabled = disks.length >= MAX_DISKS || automationLocked;
+      for (const input of list.querySelectorAll('.disk-mass-control input')) {
+        input.disabled = automationLocked;
+      }
     }
 
     function diskMeshTrace(disk) {
@@ -405,13 +604,16 @@
     }
 
     function diskMassLabelTrace(disk) {
+      // Une étiquette rouge avertit que le disque est hors de portée, même s'il reste sur le plancher.
+      const reachable = Math.hypot(disk.position.x, disk.position.y) <=
+        MAX_DISK_CENTER_REACH_MM + 1e-6;
       return {
         type: "scatter3d", mode: "text", name: `Disk ${disk.id} mass`,
         showlegend: false, hoverinfo: "skip",
         x: [disk.position.x], y: [disk.position.y],
         z: [disk.position.z + DISK_HEIGHT_MM + 14],
         text: [`${disk.mass_g} g`],
-        textfont: { color: "#111827", size: 12, family: "sans-serif" }
+        textfont: { color: reachable ? "#111827" : "#d00000", size: 18, family: "sans-serif" }
       };
     }
 
@@ -439,14 +641,101 @@
       };
     }
 
-    function markerTrace(points, color, size, name, text) {
+    function markerTrace(points, color, size, name) {
       return {
-        type: "scatter3d", mode: "markers+text", name, showlegend: false,
+        type: "scatter3d", mode: "markers", name, showlegend: false,
         x: points.map(point => point[0]), y: points.map(point => point[1]), z: points.map(point => point[2]),
-        text, textposition: "top center", textfont: { color: "#dce8f8", size: 11 },
         marker: { color, size, line: { color: "#0b1120", width: 1 } },
-        hovertemplate: "%{text}<br>(%{x:.1f}, %{y:.1f}, %{z:.1f}) mm<extra></extra>"
+        hovertemplate: `${name}<br>(%{x:.1f}, %{y:.1f}, %{z:.1f}) mm<extra></extra>`
       };
+    }
+
+    function extrudedPolygonTrace(points, bottomZ, height, color, name) {
+      const count = points.length;
+      const center = points.reduce(
+        (sum, point) => [sum[0] + point[0] / count, sum[1] + point[1] / count],
+        [0, 0]
+      );
+      const x = points.map(point => point[0]).concat(points.map(point => point[0]), center[0], center[0]);
+      const y = points.map(point => point[1]).concat(points.map(point => point[1]), center[1], center[1]);
+      const z = Array(count).fill(bottomZ).concat(
+        Array(count).fill(bottomZ + height),
+        bottomZ,
+        bottomZ + height
+      );
+      const bottomCenter = count * 2;
+      const topCenter = bottomCenter + 1;
+      const i = [], j = [], k = [];
+      for (let index = 0; index < count; index++) {
+        const next = (index + 1) % count;
+        i.push(bottomCenter, topCenter, index, index);
+        j.push(next, count + index, next, count + next);
+        k.push(index, count + next, count + next, count + index);
+      }
+      return {
+        type: "mesh3d", name, showlegend: false, hoverinfo: "skip",
+        x, y, z, i, j, k, color, flatshading: true,
+        lighting: { ambient: 0.55, diffuse: 0.7, specular: 0.22, roughness: 0.78 }
+      };
+    }
+
+    function ellipsePoints(x, y, radiusX, radiusY, segments = 20) {
+      return Array.from({ length: segments }, (_, index) => {
+        const angle = 2 * Math.PI * index / segments;
+        return [x + radiusX * Math.cos(angle), y + radiusY * Math.sin(angle)];
+      });
+    }
+
+    function capsulePoints(start, end, radius, segments = 8) {
+      const direction = Math.atan2(end[1] - start[1], end[0] - start[0]);
+      const points = [];
+      for (let index = 0; index <= segments; index++) {
+        const angle = direction - Math.PI / 2 + Math.PI * index / segments;
+        points.push([end[0] + radius * Math.cos(angle), end[1] + radius * Math.sin(angle)]);
+      }
+      for (let index = 0; index <= segments; index++) {
+        const angle = direction + Math.PI / 2 + Math.PI * index / segments;
+        points.push([start[0] + radius * Math.cos(angle), start[1] + radius * Math.sin(angle)]);
+      }
+      return points;
+    }
+
+    function virtualHandTraces() {
+      const { x, y, z } = handPose;
+      const thickness = 8;
+      const skin = "#e9b08f";
+      const outline = "#895b48";
+      const parts = [
+        { name: "Wrist", points: capsulePoints([x, y - 18], [x, y - 30], 10) },
+        { name: "Palm", points: ellipsePoints(x, y, 20, 23, 28) },
+        { name: "Thumb", points: capsulePoints([x - 14, y - 2], [x - 29, y + 15], 5.5) },
+        { name: "Index finger", points: capsulePoints([x - 12, y + 12], [x - 13, y + 35], 4) },
+        { name: "Middle finger", points: capsulePoints([x - 3, y + 14], [x - 3, y + 41], 4.4) },
+        { name: "Ring finger", points: capsulePoints([x + 7, y + 13], [x + 8, y + 38], 4.2) },
+        { name: "Little finger", points: capsulePoints([x + 16, y + 10], [x + 19, y + 30], 3.8) }
+      ];
+      const traces = [];
+      for (const part of parts) {
+        traces.push(extrudedPolygonTrace(part.points, z, thickness, skin, `Virtual hand ${part.name}`));
+        traces.push(lineTrace(
+          [...part.points, part.points[0]].map(point => [point[0], point[1], z + thickness + 0.15]),
+          outline,
+          1.5,
+          `${part.name} outline`
+        ));
+      }
+      for (const [index, [fingerX, fingerY]] of [
+        [x - 13, y + 35], [x - 3, y + 41], [x + 8, y + 38], [x + 19, y + 30]
+      ].entries()) {
+        traces.push(extrudedPolygonTrace(
+          capsulePoints([fingerX, fingerY - 5], [fingerX, fingerY - 2], 1.8),
+          z + thickness + 0.2,
+          1.1,
+          "#f7d8c8",
+          `Virtual hand nail ${index + 1}`
+        ));
+      }
+      return traces;
     }
 
     function updateCamera(solution, alert = false) {
@@ -560,6 +849,92 @@
       } finally {
         button.disabled = false;
       }
+    }
+
+    function drawHandOutline(ctx) {
+      ctx.beginPath();
+      ctx.moveTo(-13, -30);
+      ctx.lineTo(-18, -11);
+      ctx.quadraticCurveTo(-20, -5, -17, 1);
+      ctx.quadraticCurveTo(-15, 4, -12, 1);
+      ctx.lineTo(-12, 19);
+      ctx.lineTo(-16, 36);
+      ctx.quadraticCurveTo(-17, 42, -12, 43);
+      ctx.quadraticCurveTo(-7, 44, -7, 38);
+      ctx.lineTo(-6, 19);
+      ctx.lineTo(-5, 42);
+      ctx.quadraticCurveTo(-4, 48, 1, 48);
+      ctx.quadraticCurveTo(6, 47, 6, 42);
+      ctx.lineTo(6, 20);
+      ctx.lineTo(8, 39);
+      ctx.quadraticCurveTo(9, 44, 14, 43);
+      ctx.quadraticCurveTo(18, 42, 18, 37);
+      ctx.lineTo(17, 17);
+      ctx.lineTo(20, 33);
+      ctx.quadraticCurveTo(21, 38, 25, 36);
+      ctx.quadraticCurveTo(29, 35, 28, 29);
+      ctx.lineTo(24, 7);
+      ctx.quadraticCurveTo(23, -3, 17, -10);
+      ctx.lineTo(13, -30);
+      ctx.closePath();
+
+      ctx.moveTo(-17, -4);
+      ctx.quadraticCurveTo(-24, -4, -29, 5);
+      ctx.quadraticCurveTo(-35, 13, -31, 18);
+      ctx.quadraticCurveTo(-28, 22, -24, 18);
+      ctx.lineTo(-16, 9);
+    }
+
+    function drawSimulatedHand(ctx, center, scale) {
+      ctx.save();
+      ctx.translate(center.x, center.y);
+      ctx.scale(scale, -scale);
+
+      // L'ombre décalée donne du relief à la silhouette sans changer sa hauteur simulée.
+      ctx.save();
+      ctx.translate(3, -3);
+      drawHandOutline(ctx);
+      ctx.fillStyle = "#93624e";
+      ctx.fill();
+      ctx.restore();
+
+      const skin = ctx.createLinearGradient(-24, 42, 24, -30);
+      skin.addColorStop(0, "#f3c6aa");
+      skin.addColorStop(0.55, "#e5aa89");
+      skin.addColorStop(1, "#c98568");
+      drawHandOutline(ctx);
+      ctx.fillStyle = skin;
+      ctx.fill();
+      ctx.strokeStyle = "#895b48";
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+
+      ctx.lineCap = "round";
+      ctx.strokeStyle = "rgba(125, 73, 56, .55)";
+      ctx.lineWidth = 0.9;
+      for (const [x, y, width] of [[-11, 25, 4], [-2, 28, 4], [9, 25, 4], [19, 20, 3]]) {
+        ctx.beginPath();
+        ctx.moveTo(x - width, y);
+        ctx.quadraticCurveTo(x, y - 2, x + width, y);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(-14, 7);
+      ctx.quadraticCurveTo(-5, 1, 3, 5);
+      ctx.moveTo(-7, -7);
+      ctx.quadraticCurveTo(1, -3, 10, -8);
+      ctx.stroke();
+
+      ctx.fillStyle = "rgba(255, 236, 222, .8)";
+      for (const [x, y, width, height] of [
+        [-12, 38, 2.2, 3.2], [-2, 43, 2.3, 3.4],
+        [11, 38, 2.2, 3.2], [22, 32, 1.9, 2.8], [-30, 15, 1.8, 2.8]
+      ]) {
+        ctx.beginPath();
+        ctx.ellipse(x, y, width, height, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     function drawCameraFrame() {
@@ -686,6 +1061,12 @@
         ctx.fillStyle = contactColor || "#ffbd69";
         ctx.fill();
       }
+      if (handPose.available) {
+        const palm = project([handPose.x, handPose.y, handPose.z]);
+        if (palm) {
+          drawSimulatedHand(ctx, palm, focalLength / (cameraZ - handPose.z));
+        }
+      }
       const target = project(geometry.target);
       if (target) {
         ctx.beginPath();
@@ -756,22 +1137,23 @@
         },
         lineTrace([...squareCorners, squareCorners[0]], "#111318", 5, "Floor square border"),
         lineTrace(g.base_ring, robotColor || "#8293ad", 5, "Fixed base"),
-        markerTrace(g.motor_points, robotColor || "#e7edf7", 5, "Motors", ["M1", "M2", "M3"])
+        markerTrace(g.motor_points, robotColor || "#e7edf7", 5, "Motors")
       ];
       for (let i = 0; i < 3; i++) {
         const armColor = robotColor || (blockedArmSet.has(i) ? "#ff4d5e" : motorColors[i]);
         traces.push(lineTrace([g.motor_points[i], g.elbow_points[i]], armColor, 8, `Upper arm ${i + 1}`));
       }
-      traces.push(markerTrace(g.elbow_points, robotColor || "#ffbd69", 7, "Elbows", ["E1", "E2", "E3"]));
+      traces.push(markerTrace(g.elbow_points, robotColor || "#ffbd69", 7, "Elbows"));
       for (let i = 0; i < 3; i++) {
         const armColor = robotColor || (blockedArmSet.has(i) ? "#ff4d5e" : "#53d6b5");
         traces.push(lineTrace([g.elbow_points[i], g.platform_points[i]], armColor, 5, `Forearm ${i + 1}`));
       }
       traces.push(lineTrace(g.platform_ring, robotColor || "#6d84ff", 5, "Moving platform"));
-      traces.push(markerTrace([g.target], robotColor || "#000000", 6, "End-effector", ["Target"]));
+      traces.push(markerTrace([g.target], robotColor || "#000000", 6, "End-effector"));
       for (const disk of disks) {
         traces.push(diskMeshTrace(disk), diskOutlineTrace(disk), diskMassLabelTrace(disk));
       }
+      if (handPose.available) traces.push(...virtualHandTraces());
       traces.push(lineTrace(
         [cameraPoint, [0, 0, 0]],
         "#ffe082",
@@ -779,21 +1161,53 @@
         "Camera optical axis",
         { line: { color: "#ffe082", width: 3, dash: "dash" } }
       ));
-      traces.push(markerTrace([cameraPoint], "#ffe082", 8, "Camera", ["CAM-01"]));
+      traces.push(markerTrace([cameraPoint], "#ffe082", 8, "Camera"));
+      const sceneColors = activeSceneBackgrounds();
+      document.querySelector(".plot-card").style.backgroundColor = sceneColors.paper;
 
       const axis = {
-        range: [-1000, 1000], showbackground: true, backgroundcolor: "#101a2b",
+        range: [-850, 850], showbackground: true, backgroundcolor: sceneColors.scene,
         gridcolor: "#29364c", zerolinecolor: "#475872", color: "#a9bad3",
         title: { font: { size: 12 } }
       };
+      const sceneLabels = [
+        ...g.motor_points.map((point, index) => ({
+          point,
+          text: `M${index + 1}`,
+          xshift: index === 0 ? -38 : index === 1 ? 38 : 0,
+          yshift: index === 2 ? -42 : -8
+        })),
+        ...g.elbow_points.map((point, index) => ({
+          point,
+          text: `E${index + 1}`,
+          xshift: index === 0 ? -38 : index === 1 ? 38 : 0,
+          yshift: index === 2 ? -24 : 24
+        })),
+        { point: g.target, text: "Target", xshift: 0, yshift: 22 }
+      ].map(({ point, text, xshift, yshift }) => ({
+        x: point[0],
+        y: point[1],
+        z: point[2] + 14,
+        text,
+        showarrow: false,
+        xshift,
+        yshift,
+        font: { color: "#111318", size: 11 },
+        bgcolor: "rgba(255,255,255,.92)",
+        bordercolor: "#111318",
+        borderwidth: 1,
+        borderpad: 3
+      }));
       Plotly.react("plot", traces, {
-        paper_bgcolor: "#0e1727", plot_bgcolor: "#0e1727",
+        paper_bgcolor: sceneColors.paper, plot_bgcolor: sceneColors.paper,
         margin: { l: 0, r: 0, t: 12, b: 0 },
         showlegend: false,
         scene: {
           xaxis: { ...axis, title: "X (mm)" },
           yaxis: { ...axis, title: "Y (mm)" },
-          zaxis: { ...axis, range: [-550, 1500], title: "Z (mm)" },
+          zaxis: { ...axis, range: [-250, 800], title: "Z (mm)" },
+          bgcolor: sceneColors.scene,
+          annotations: sceneLabels,
           aspectmode: "cube",
           camera: { eye: { x: 1.55, y: 1.55, z: 1.2 } }
         },
@@ -817,13 +1231,39 @@
       });
     }
 
-    async function requestSolution() {
+    async function postJson(url, payload, method = "POST") {
+      const response = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || `Server returned HTTP ${response.status}`);
+      return result;
+    }
+
+    async function requestSolution(syncPose = true) {
       const currentRequest = ++requestNumber;
       try {
+        const parameters = currentParameters();
+        if (syncPose) {
+          geometrySyncPending = true;
+          const operation = geometrySyncChain.catch(() => {}).then(async () => {
+            if (currentRequest !== requestNumber) return false;
+            await postJson("/api/simulation/geometry", parameters, "PUT");
+            return true;
+          });
+          geometrySyncChain = operation;
+          const synchronized = await operation;
+          if (currentRequest !== requestNumber) return;
+          geometrySyncPending = false;
+          if (!synchronized) return;
+        }
+        if (currentRequest !== requestNumber) return;
         const response = await fetch("/api/ik", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(currentParameters())
+          body: JSON.stringify(parameters)
         });
         const solution = await response.json();
         if (currentRequest !== requestNumber) return;
@@ -841,6 +1281,18 @@
           groundContactAlert = false;
           lastValid = solution;
           latestBlockedArms = [];
+          if (syncPose && !automationLocked) {
+            const robotPosition = {
+              x: parameters.X,
+              y: parameters.Y,
+              z: parameters.H + parameters.Z
+            };
+            await postJson("/api/simulation/command", {
+              command: "move",
+              position: robotPosition
+            });
+            if (currentRequest !== requestNumber) return;
+          }
           renderRobot(lastValid);
           updateCamera(lastValid);
           showAngles(solution.theta_deg);
@@ -858,6 +1310,7 @@
         }
       } catch (error) {
         if (currentRequest !== requestNumber) return;
+        geometrySyncPending = false;
         setStatus(`Unable to calculate inverse kinematics: ${error.message}`, false);
         if (lastValid) {
           renderRobot(lastValid, latestBlockedArms);
@@ -866,6 +1319,172 @@
       }
     }
 
+    function updateControlLock() {
+        const locked = Boolean(simulationState && simulationState.target_confirmed);
+        automationLocked = locked;
+        for (const input of Object.values(controls)) input.disabled = locked;
+        document.getElementById("reset-position").disabled = locked;
+        document.getElementById("add-disk").disabled = locked || disks.length >= MAX_DISKS;
+        for (const input of document.querySelectorAll('.disk-mass-control input')) {
+          input.disabled = locked;
+        }
+        document.getElementById("confirm-target").disabled =
+          Boolean(simulationState && simulationState.flags.emergency_stop);
+      }
+
+    function applySimulationState(state) {
+        simulationState = state;
+        updateControlLock();
+        const flags = state.flags || {};
+        document.getElementById("operation-state").textContent =
+          `Supervisor: ${flags.state || "IDLE"} · Emergency stop: ${flags.emergency_stop ? "ACTIVE" : "off"}`;
+        const light = flags.lighting || "off";
+        setSceneLight(light);
+        document.getElementById("lighting-status").textContent =
+          `Scene lighting ${light.replace("_", " ")}.`;
+        document.getElementById("reset-emergency").disabled = !flags.emergency_stop;
+
+        if (state.robot_pose) {
+          const signature = JSON.stringify([
+            state.robot_pose.x, state.robot_pose.y, state.robot_pose.z,
+            state.geometry.R, state.geometry.r, state.geometry.L, state.geometry.l, state.geometry.H
+          ]);
+          if (signature !== remotePoseSignature && !geometrySyncPending) {
+            remotePoseSignature = signature;
+            for (const [key, value] of Object.entries({
+              X: state.robot_pose.x,
+              Y: state.robot_pose.y,
+              Z: state.robot_pose.z - state.geometry.H,
+              R: state.geometry.R,
+              r: state.geometry.r,
+              L: state.geometry.L,
+              l: state.geometry.l,
+              H: state.geometry.H,
+              A: state.floor_area_m2
+            })) {
+              if (controls[key]) {
+                controls[key].value = value;
+                const spec = controlSpecs.find(item => item.key === key);
+                updateReadout(spec);
+              }
+            }
+            syncGeometryConstraints("R");
+            syncGeometryConstraints("L");
+            requestSolution(false);
+          }
+        }
+
+        if (!diskSyncPending) {
+          let diskChanged = false;
+          for (const remoteDisk of state.disks || []) {
+            let disk = disks.find(item => item.id === remoteDisk.id);
+            if (!disk) {
+              disk = {
+                id: remoteDisk.id,
+                position: { ...remoteDisk.position },
+                mass_g: DEFAULT_DISK_MASS_G,
+                support: remoteDisk.support
+              };
+              disks.push(disk);
+              diskChanged = true;
+            } else if (diskDrag?.diskId !== disk.id) {
+              const previous = JSON.stringify([disk.position, disk.support]);
+              disk.position = { ...remoteDisk.position };
+              disk.support = remoteDisk.support;
+              if (previous !== JSON.stringify([disk.position, disk.support])) diskChanged = true;
+            }
+          }
+          const serverIds = new Set((state.disks || []).map(disk => disk.id));
+          for (let index = disks.length - 1; index >= 0; index--) {
+            if (!serverIds.has(disks[index].id)) {
+              disks.splice(index, 1);
+              diskChanged = true;
+            }
+          }
+          if (diskChanged) {
+            localStorage.setItem("delta-disks", JSON.stringify(disks));
+            renderDiskControls();
+            refreshDisks(true);
+          }
+        }
+      }
+
+    async function pollSimulationState() {
+        try {
+          const response = await fetch("/api/simulation/state", { cache: "no-store" });
+          if (!response.ok) throw new Error(`Server returned HTTP ${response.status}`);
+          applySimulationState(await response.json());
+        } catch (error) {
+          document.getElementById("operation-state").textContent =
+            `Simulation state unavailable: ${error.message}`;
+        }
+      }
+
+    async function setTargetMass() {
+        const mass = document.getElementById("target-mass").valueAsNumber;
+        try {
+          await postJson("/api/simulation/target", { mass_g: mass });
+          setStatus("Target mass confirmed. The supervisor will start searching.", "ok");
+          await pollSimulationState();
+        } catch (error) {
+          setStatus(`Could not confirm target mass: ${error.message}`, false);
+        }
+      }
+
+    async function triggerEmergencyStop() {
+        try {
+          await postJson("/api/simulation/command", { command: "emergency" });
+          await pollSimulationState();
+        } catch (error) {
+          setStatus(`Emergency stop request failed: ${error.message}`, false);
+        }
+      }
+
+    async function requestEmergencyReset() {
+        try {
+          await postJson("/api/simulation/command", { command: "reset" });
+          setStatus("Emergency reset requested; the supervisor will return the robot home first.", "collision");
+        } catch (error) {
+          setStatus(`Could not request reset: ${error.message}`, false);
+        }
+      }
+
+    async function updateVirtualHand() {
+        handPose.x = Number(document.getElementById("hand-x").value);
+        handPose.y = Number(document.getElementById("hand-y").value);
+        handPose.z = Number(document.getElementById("hand-z").value);
+        handPose.available = document.getElementById("hand-available").checked;
+        document.getElementById("hand-x-value").textContent = handPose.x;
+        document.getElementById("hand-y-value").textContent = handPose.y;
+        document.getElementById("hand-z-value").textContent = handPose.z;
+        if (cameraState.solution) {
+          renderRobot(lastValid, latestBlockedArms, groundContactAlert);
+          updateCamera(cameraState.solution, cameraState.alert);
+        }
+        try {
+          await postJson("/api/simulation/hand", {
+            available: handPose.available,
+            ...(handPose.available
+              ? { hand: { x: handPose.x, y: handPose.y, z: handPose.z } }
+              : {})
+          });
+        } catch (error) {
+          setStatus(`Could not update virtual hand: ${error.message}`, false);
+        }
+      }
+
+    async function refreshVirtualHandHeartbeat() {
+        if (!handPose.available) return;
+        try {
+          await postJson("/api/simulation/hand", {
+            available: true,
+            heartbeat: true
+          });
+        } catch (error) {
+          document.getElementById("operation-state").textContent =
+            `Virtual hand update failed: ${error.message}`;
+        }
+      }
     document.getElementById("capture-frame").addEventListener("click", () => {
       cameraCanvas.toBlob(blob => {
         if (!blob) {
@@ -884,6 +1503,13 @@
     });
     document.getElementById("toggle-video-publishing").addEventListener("click", toggleVideoPublishing);
     document.getElementById("add-disk").addEventListener("click", addDisk);
+    document.getElementById("confirm-target").addEventListener("click", setTargetMass);
+    document.getElementById("emergency-stop").addEventListener("click", triggerEmergencyStop);
+    document.getElementById("reset-emergency").addEventListener("click", requestEmergencyReset);
+    document.getElementById("hand-available").addEventListener("change", updateVirtualHand);
+    for (const input of ["hand-x", "hand-y", "hand-z"]) {
+      document.getElementById(input).addEventListener("input", updateVirtualHand);
+    }
 
     function cameraPointerPosition(event) {
       const rect = cameraCanvas.getBoundingClientRect();
@@ -913,6 +1539,7 @@
       let nearest = null;
       let nearestDistance = Infinity;
       for (const disk of disks) {
+        if (disk.support !== "floor") continue;
         const centerX = cameraCanvas.width / 2 + disk.position.x * focalLength / depth;
         const centerY = cameraCanvas.height / 2 - disk.position.y * focalLength / depth;
         const radius = Math.max(12, DISK_RADIUS_MM * focalLength / depth);
@@ -926,7 +1553,7 @@
     }
 
     cameraCanvas.addEventListener("pointerdown", event => {
-      if (event.button !== 0 || !cameraState.solution) return;
+      if (event.button !== 0 || !cameraState.solution || automationLocked) return;
       const pixel = cameraPointerPosition(event);
       const disk = diskAtCameraPosition(pixel);
       const world = cameraWorldPosition(pixel);
@@ -964,6 +1591,7 @@
         cameraCanvas.releasePointerCapture(event.pointerId);
       }
       cameraCanvas.style.cursor = "grab";
+      saveDisks();
     }
 
     cameraCanvas.addEventListener("pointerup", endDiskDrag);
@@ -974,7 +1602,7 @@
     });
 
     document.getElementById("reset-position").addEventListener("click", () => {
-      for (const [key, value] of Object.entries({ X: 0, Y: 0, Z: -250 })) {
+      for (const [key, value] of Object.entries({ X: 0, Y: 0, Z: -300 })) {
         controls[key].value = value;
         const spec = controlSpecs.find(item => item.key === key);
         updateReadout(spec);
@@ -983,9 +1611,17 @@
     });
 
     buildControls();
+    syncGeometryConstraints("R");
+    syncGeometryConstraints("L");
+    renderDiskControls();
+    saveDisks();
     requestSolution();
+    updateVirtualHand();
     updateVideoPublishStatus();
+    pollSimulationState();
     setInterval(updateVideoPublishStatus, 1000);
+    setInterval(pollSimulationState, 100);
+    setInterval(refreshVirtualHandHeartbeat, 350);
   </script>
 </body>
 </html>
